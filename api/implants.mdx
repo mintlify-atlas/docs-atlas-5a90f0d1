@@ -1,0 +1,149 @@
+---
+title: "Implants API: list, inspect, and manage"
+description: "REST API endpoints for managing carved implants: GET /api/implants, GET /api/implants/{id}, and DELETE /api/implants to clear all sessions."
+---
+
+The implants endpoints let you list active and historical implant sessions, inspect individual implant metadata, and clear all implants from the database. All endpoints under `/api/implants` require a valid session cookie.
+
+## GET /api/implants
+
+Return all implant records from the database. The `alive` field is computed at request time: an implant is considered alive if its `last_seen` timestamp is less than 120 seconds in the past.
+
+**Response**
+
+An array of implant objects.
+
+<ResponseField name="id" type="string">
+  UUID that uniquely identifies the implant session.
+</ResponseField>
+
+<ResponseField name="hostname" type="string">
+  Hostname of the machine running the implant.
+</ResponseField>
+
+<ResponseField name="username" type="string">
+  User account the implant is running as.
+</ResponseField>
+
+<ResponseField name="domain" type="string">
+  Windows domain or workgroup of the host.
+</ResponseField>
+
+<ResponseField name="os" type="string">
+  Operating system identifier (e.g. `windows`).
+</ResponseField>
+
+<ResponseField name="arch" type="string">
+  CPU architecture (e.g. `amd64`).
+</ResponseField>
+
+<ResponseField name="pid" type="integer">
+  Process ID of the implant on the remote host.
+</ResponseField>
+
+<ResponseField name="process" type="string">
+  Name of the process hosting the implant.
+</ResponseField>
+
+<ResponseField name="elevated" type="boolean">
+  `true` if the implant is running with elevated (admin/SYSTEM) privileges.
+</ResponseField>
+
+<ResponseField name="first_seen" type="string">
+  RFC 3339 timestamp of the first beacon received from this implant.
+</ResponseField>
+
+<ResponseField name="last_seen" type="string">
+  RFC 3339 timestamp of the most recent beacon received.
+</ResponseField>
+
+<ResponseField name="sleep" type="integer">
+  Beacon sleep interval in seconds.
+</ResponseField>
+
+<ResponseField name="jitter" type="integer">
+  Jitter percentage applied to the sleep interval (0–100).
+</ResponseField>
+
+<ResponseField name="alive" type="boolean">
+  Computed at request time. `true` if `last_seen` is within the last 120 seconds.
+</ResponseField>
+
+<ResponseField name="last_ip" type="string">
+  Source IP address of the most recent beacon.
+</ResponseField>
+
+```bash
+curl -b cookies.txt http://localhost:9000/api/implants
+```
+
+**Example response**
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "hostname": "WORKSTATION01",
+      "username": "CORP\\jsmith",
+      "domain": "CORP",
+      "os": "windows",
+      "arch": "amd64",
+      "pid": 4812,
+      "process": "explorer.exe",
+      "elevated": false,
+      "first_seen": "2024-01-15T10:23:00Z",
+      "last_seen": "2024-01-15T10:35:42Z",
+      "sleep": 60,
+      "jitter": 20,
+      "alive": true,
+      "last_ip": "192.168.1.50"
+    }
+  ]
+}
+```
+
+## GET /api/implants/{id}
+
+Retrieve a single implant by its ID. The server supports prefix matching, so you can pass the first few characters of an ID rather than the full UUID.
+
+<ParamField path="id" type="string" required>
+  Full UUID or unique prefix of the implant ID.
+</ParamField>
+
+**Response**
+
+A single implant object with the same fields as described in `GET /api/implants`.
+
+**Error responses**
+
+| Status | Condition |
+|---|---|
+| `404 Not Found` | No implant found matching the given ID or prefix |
+
+```bash
+# Full UUID
+curl -b cookies.txt http://localhost:9000/api/implants/550e8400-e29b-41d4-a716-446655440000
+
+# Prefix match (first 8 characters)
+curl -b cookies.txt http://localhost:9000/api/implants/550e8400
+```
+
+## DELETE /api/implants
+
+Delete all implant records and their associated tasks from the database. This action is not reversible.
+
+<Warning>
+  This permanently removes all implants and tasks from the database. Active implants continue running on target hosts but will re-register as new sessions on their next beacon.
+</Warning>
+
+**Response**
+
+```json
+{ "success": true, "data": { "status": "cleared" } }
+```
+
+```bash
+curl -b cookies.txt -X DELETE http://localhost:9000/api/implants
+```

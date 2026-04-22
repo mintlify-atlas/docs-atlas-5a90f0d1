@@ -1,0 +1,60 @@
+---
+title: "carved platform limits and known constraints"
+description: "carved constraints: Windows x64 implant only, no persistence built in, Chrome needs an active session, hashdump requires admin, BOF crashes kill the implant."
+---
+
+carved is a research-focused C2 framework with several known limitations and platform constraints. Understanding these before an engagement prevents surprises during operations.
+
+## Platform constraints
+
+| Constraint | Detail |
+|------------|--------|
+| **Implant OS** | Windows x64 only |
+| **Server OS** | Linux (or Windows with Go 1.24.11 for cross-compilation) |
+| **Architecture** | x64 only — no x86, ARM, or other targets |
+
+The implant relies on Windows-specific APIs throughout (NT API calls via `go-wincall`, PEB walking, COFF loading) and cannot be ported to other platforms without substantial rewriting.
+
+## Operational constraints
+
+### No persistence
+
+<Note>
+The implant generates a new UUID on each execution. There is no built-in persistence mechanism. If the implant process dies or the machine reboots, a new stager execution is required to re-establish a session. The old implant entry remains in the database as dead.
+</Note>
+
+Persistence must be implemented out-of-band (e.g., a scheduled task or registry run key that re-executes the stager). carved provides no commands for this.
+
+### Chrome extraction requires an active session
+
+Chrome extraction works by locating open file handles to Chrome's `Cookies`, `Login Data`, and `Web Data` SQLite databases inside running Chrome processes, then duplicating those handles. If Chrome is not running with the target profile open at the time the `chrome` command executes, the extraction will find no handles and return empty results.
+
+### hashdump requires admin/SYSTEM
+
+<Warning>
+`hashdump` and `lsasecrets` use direct NTFS parsing to read locked registry hives (`SAM`, `SYSTEM`, `SECURITY`). This requires the implant to be running as Administrator or SYSTEM. Running `hashdump` as a standard user will fail gracefully with an error — it will not crash the implant.
+</Warning>
+
+### BOF crash behavior
+
+BOFs that crash usually have unhandled edge cases in argument parsing. A BOF crash typically kills the implant process because the COFF code executes in the implant's own process space. Test unfamiliar BOFs against a sacrificial implant first.
+
+### C2 traffic encryption
+
+All C2 communications are encrypted with AES-256-GCM using a pre-shared key embedded at build time. HTTPS is supported via self-signed certificates generated during `build.sh` — the listener upgrades automatically when `server.crt` and `server.key` are present. There is no certificate validation on the implant side (`SkipVerify: true`).
+
+### Session expiry
+
+Web panel session cookies expire after 24 hours. Credentials are regenerated on each server restart, so existing cookies become invalid after a restart regardless of age.
+
+## Roadmap and contributing
+
+The following areas are identified for improvement:
+
+- **HTTPS listener support** — TLS termination on the server side (currently relies on pre-generated self-signed certs and the listener auto-upgrade)
+- **Additional evasion techniques**
+- **More beacon API implementations** for broader BOF compatibility
+- **Persistence modules**
+- **Alternative transport protocols** — DNS, SMB, and others
+
+Contributions are welcome via pull requests or forks. The project is intended for educational purposes and security research.

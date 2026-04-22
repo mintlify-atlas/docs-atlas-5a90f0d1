@@ -1,0 +1,138 @@
+---
+title: "carved C2 architecture: components and data flow"
+description: "How carved's team server, Windows x64 implant, multi-language stagers, and gobound.dll helper DLL fit together to form a complete C2 framework."
+---
+
+carved is a command-and-control framework written in Go. It is built around three primary runtime components — server, implant, and stagers — plus a helper DLL used for Chrome credential extraction. Each component has a narrow, well-defined role: the server coordinates operators and tasks, the implant executes those tasks on the target, and the stagers bootstrap the implant into memory without writing it to disk.
+
+## Components
+
+<CardGroup cols={2}>
+  <Card title="Server" icon="server">
+    A Linux or Windows binary that hosts the web panel on one port and the C2 listener on another. All implant registrations, beacons, and task results flow through the listener. State is persisted in a SQLite database.
+  </Card>
+  <Card title="Implant" icon="bug">
+    A Windows x64 executable that beacons to the server at a configurable interval, receives queued tasks, executes them, and returns results. All communications are AES-256-GCM encrypted.
+  </Card>
+  <Card title="Stagers" icon="rocket">
+    Tiny Windows stage-1 loaders available in C, Zig, Nim, and Rust. Each stager downloads `implant.exe` from the `/implant` endpoint and maps the PE into memory manually using NT APIs — no file is written to disk.
+  </Card>
+  <Card title="gobound.dll" icon="key">
+    A helper DLL reflectively injected into a running Chrome process to recover the app-bound encryption master key via the IElevator COM interface. The key is sent to the server for offline credential decryption.
+  </Card>
+</CardGroup>
+
+## ASCII Architecture Diagram
+
+```
+  Operator
+     │
+     ▼
+┌─────────────────────────────────────┐
+│             carved server            │
+│                                     │
+│  ┌─────────────┐  ┌───────────────┐ │
+│  │  Web Panel  │  │  REST API     │ │
+│  │  :9000      │  │  :9000        │ │
+│  └─────────────┘  └───────────────┘ │
+│                                     │
+│  ┌─────────────────────────────────┐│
+│  │  C2 Listener  :8443             ││
+│  │  /register  /beacon  /implant   ││
+│  │  /upload  /exfil  /chrome       ││
+│  └────────────────┬────────────────┘│
+│                   │  AES-256-GCM    │
+│  ┌────────────────▼────────────────┐│
+│  │  SQLite Database (carved.db)    ││
+│  │  implants │ tasks │ listeners   ││
+│  │  credentials                   ││
+│  └─────────────────────────────────┘│
+└───────────────────┬─────────────────┘
+                    │ encrypted HTTP/HTTPS
+          ┌─────────┘
+          │
+          ▼
+┌─────────────────────┐          ┌───────────────────┐
+│   Target Machine    │          │  Stager (stage-1) │
+│                     │◄─────────│  C / Zig / Nim /  │
+│  ┌───────────────┐  │  fetches │  Rust             │
+│  │  implant.exe  │  │  /implant│                   │
+│  │  (in-memory)  │  │          │  Maps PE in memory│
+│  │               │  │          │  via NT APIs, then│
+│  │  PEB walk API │  │          │  NtCreateThreadEx │
+│  │  resolution   │  │          └───────────────────┘
+│  │  Indirect     │  │
+│  │  syscalls     │  │
+│  │               │  │          ┌───────────────────┐
+│  │  afd.sys      │  │          │  gobound.dll      │
+│  │  networking   │  │          │  (reflectively    │
+│  └───────────────┘  │          │  injected into    │
+└─────────────────────┘          │  Chrome process)  │
+                                 └───────────────────┘
+```
+
+## Server Ports and Database
+
+The server runs two listeners on separate ports, both configurable via command-line flags:
+
+```bash
+./build/server -port 9000 -listener 8443 -db carved.db
+```
+
+| Flag | Default | Purpose |
+|------|---------|---------|
+| `-port` | `9000` | Web panel and REST API |
+| `-listener` | `8443` | C2 listener for implant communications |
+| `-db` | `carved.db` | SQLite database path |
+
+The SQLite database contains four tables:
+
+| Table | Contents |
+|-------|----------|
+| `implants` | Registered implants with hostname, user, PID, OS, elevation status, sleep/jitter config |
+| `tasks` | Queued and completed tasks with type, arguments, and raw data |
+| `listeners` | Configured C2 listeners with host, port, and active state |
+| `credentials` | Extracted credentials from hashdump, Chrome, and other sources |
+
+<Note>
+  Web panel credentials are randomly generated on each server start and printed to the console. Session cookies expire after 24 hours.
+</Note>
+
+## Data Flow: Implant Lifecycle
+
+<Steps>
+  <Step title="Stager executes on target">
+    The operator delivers a stager to the target machine. The stager contacts the C2 listener on the configured port and downloads `implant.exe` from the `/implant` endpoint. The PE is mapped entirely in memory using `NtAllocateVirtualMemory` and `NtProtectVirtualMemory`, then executed via `NtCreateThreadEx`.
+  </Step>
+  <Step title="Implant registers">
+    The implant generates a fresh UUID, gathers system metadata (hostname, username, domain, PID, elevation), and POSTs an AES-256-GCM encrypted `ImplantMeta` struct to `/register`. The server stores the record in the `implants` table.
+  </Step>
+  <Step title="Beacon loop begins">
+    After successful registration the implant enters its beacon loop. On each tick it serializes a `Beacon` struct (containing any pending task results) and POSTs it to `/beacon`. The server decrypts the payload, stores results, then responds with any queued `Task` objects — all encrypted.
+  </Step>
+  <Step title="Task execution">
+    The implant dispatches each received task to the appropriate handler. Results are collected and submitted on the next beacon. The sleep interval and jitter percentage are configurable and can be updated at runtime via the `sleep` task.
+  </Step>
+</Steps>
+
+## Build Outputs
+
+Running `./build.sh` produces the following artifacts in the `build/` directory:
+
+```
+build/
+├── server              # Linux team server
+├── server.exe          # Windows team server
+├── implant.exe         # Windows implant (also copied to payloads/)
+├── stager_c.exe        # C stager   (~10 KB)
+├── stager_zig.exe      # Zig stager (~10 KB)
+├── stager_nim.exe      # Nim stager (~137 KB)
+├── stager_rust.exe     # Rust stager (~247 KB)
+└── payloads/
+    ├── implant.exe     # Served by the /implant endpoint
+    └── gobound.dll     # Chrome extraction DLL
+```
+
+<Tip>
+  Build once with TLS enabled (`build.sh` generates self-signed certificates) and deploy the entire `build/` directory to your team server. The server automatically detects `server.crt` and `server.key` in its working directory and switches the C2 listener to HTTPS.
+</Tip>

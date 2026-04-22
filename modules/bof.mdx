@@ -1,0 +1,139 @@
+---
+title: "BOF loader: run Cobalt Strike-compatible BOFs"
+description: "carved's COFF loader parses x64 BOF files, resolves DLL$Function imports dynamically, and executes them with full Beacon API support."
+---
+
+carved includes a full x64 COFF/BOF loader that supports any Cobalt Strike-compatible Beacon Object File. Place `.o` files in the `BOFs/` directory on the server and execute them via the `bof` command from the web panel or CLI. The bundled `BOFs/` directory ships with TrustedSec's [CS-Situational-Awareness-BOF](https://github.com/trustedsec/CS-Situational-Awareness-BOF) and [CS-Remote-OPs-BOF](https://github.com/trustedsec/CS-Remote-OPs-BOF) collections.
+
+## How to use
+
+<Steps>
+  <Step title="Place .o files on the server">
+    Copy your compiled BOF object files into the `BOFs/` directory relative to the server's working directory. The server serves them automatically; no restart is required.
+  </Step>
+  <Step title="Issue the bof command">
+    From the web panel's BOF browser, select a file and fill in any arguments. From the CLI, issue the `bof` command with a JSON argument block.
+
+    ```json
+    {"url": "http://teamserver:9000/bofs/whoami.x64.o"}
+    ```
+
+    To override the default `go` entry point, pass an `entry` field:
+
+    ```json
+    {"url": "http://teamserver:9000/bofs/whoami.x64.o", "entry": "go"}
+    ```
+  </Step>
+</Steps>
+
+The handler uses the `BOFArgs` struct to decode task arguments:
+
+```go
+type BOFArgs struct {
+    URL   string `json:"url,omitempty"`
+    Entry string `json:"entry,omitempty"`
+}
+```
+
+If no `url` is provided, the server sends the raw `.o` bytes in `task.Data` directly.
+
+## COFF loader implementation
+
+The loader is implemented in `implant/pkg/modules/loader/coff.go` and performs the full COFF loading pipeline in memory using indirect syscalls.
+
+### x64 COFF parsing and section mapping
+
+`LoadBOFWithEntry` reads the COFF file header to confirm the machine type is `0x8664` (AMD64) and rejects all other architectures. It then iterates over every section header, allocates RW memory for each via `NtAllocateVirtualMemory`, and copies raw section data into the allocation.
+
+### GOT and BSS allocation
+
+Before processing relocations, the loader makes a first pass over the symbol table to tally the space needed for external symbol stubs (`__imp_`-prefixed names) and uninitialised data symbols. It allocates two dedicated regions — a Global Offset Table (GOT) and a BSS block — to hold these, keeping them separate from section memory.
+
+### Relocation processing
+
+The loader supports the following AMD64 relocation types:
+
+| Type constant | Value | Description |
+|---|---|---|
+| `IMAGE_REL_AMD64_ADDR64` | `0x0001` | Absolute 64-bit address |
+| `IMAGE_REL_AMD64_ADDR32NB` | `0x0003` | 32-bit RVA relative to section base |
+| `IMAGE_REL_AMD64_REL32` | `0x0004` | 32-bit PC-relative (and `_1` through `_5` variants) |
+
+For each relocation entry the loader resolves the symbol, computes the patched value, and writes it directly into the mapped section memory.
+
+### Dynamic import resolution via `DLL$Function` syntax
+
+Symbols using the `DLL$Function` naming convention are resolved at runtime:
+
+```go
+// from coff.go resolveImport()
+if parts := strings.SplitN(name, "$", 2); len(parts) == 2 {
+    dllName := strings.ToLower(parts[0]) + ".dll"
+    funcName := parts[1]
+    hModule := wc.LoadLibraryLdr(dllName)
+    if hModule != 0 {
+        return wc.GetFunctionAddress(hModule, wc.GetHash(funcName))
+    }
+}
+```
+
+The loader first checks `kernel32.dll`, `ntdll.dll`, and `kernelbase.dll` (always present), then a broad set of optional DLLs including `advapi32.dll`, `ws2_32.dll`, `ole32.dll`, `netapi32.dll`, and more. Any DLL not already loaded is loaded on demand via `LoadLibraryLdr`.
+
+### Memory protection adjustment
+
+After relocations are applied, the loader walks sections a final time and marks executable sections (`coffSectionExecute` characteristic) as `PAGE_EXECUTE_READ` via `NtProtectVirtualMemory`. All memory is freed by a deferred cleanup block after the BOF returns, regardless of how the function exits.
+
+### Entry point execution
+
+The loader searches the symbol table for the symbol whose name matches `entryName` (default: `"go"`). It then calls the entry point directly via `syscall.SyscallN`, passing a pointer to the packed argument buffer and the buffer length. All mapped memory is freed by the deferred cleanup after the call returns.
+
+## Beacon API
+
+Beacon API functions are implemented as Go callbacks in `implant/pkg/modules/loader/beacon_api.go`. Because BOF code uses the Windows x64 ABI calling convention, each callback is created with `syscall.NewCallback`:
+
+```go
+beaconOutputCb    = syscall.NewCallback(beaconOutputCallback)
+beaconPrintfCb    = syscall.NewCallback(beaconPrintfCallback)
+beaconDataParseCb = syscall.NewCallback(beaconDataParseCallback)
+// ... and so on for all Beacon API functions
+```
+
+`syscall.NewCallback` handles the ABI translation between Go's internal calling convention and the Windows x64 ABI, producing a proper callback trampoline that BOF code can call as a normal C function pointer. All CS-compatible BOFs should work with this approach.
+
+The following Beacon API functions are implemented:
+
+- **Output**: `BeaconOutput`, `BeaconPrintf`
+- **Data parsing**: `BeaconDataParse`, `BeaconDataInt`, `BeaconDataShort`, `BeaconDataLength`, `BeaconDataExtract`, `BeaconDataLong`, `BeaconDataPtr`
+- **Key/value store**: `BeaconAddValue`, `BeaconGetValue`, `BeaconRemoveValue`
+- **Format buffers**: `BeaconFormatAlloc`, `BeaconFormatReset`, `BeaconFormatFree`, `BeaconFormatAppend`, `BeaconFormatPrintf`, `BeaconFormatToString`, `BeaconFormatInt`
+- **Token**: `BeaconUseToken`, `BeaconRevertToken`, `BeaconIsAdmin`
+- **Process**: `BeaconGetSpawnTo`, `BeaconSpawnTemporaryProcess`, `BeaconInjectProcess`, `BeaconInjectTemporaryProcess`, `BeaconCleanupProcess`
+- **Memory**: `BeaconVirtualAlloc`, `BeaconVirtualProtect`, `BeaconVirtualFree`, `BeaconVirtualQuery`
+- **Handle/thread**: `BeaconOpenProcess`, `BeaconCloseHandle`, `BeaconOpenThread`, `BeaconGetThreadContext`, `BeaconSetThreadContext`, `BeaconResumeThread`, `BeaconDuplicateHandle`
+- **Misc**: `BeaconDownload`, `BeaconGetOutputData`, `BeaconInformation`, `BeaconUnmapViewOfFile`, `BeaconGetSyscallInformation`, `BeaconGetCustomUserData`, `toWideChar`
+
+BOF output is captured into a 64 KB ring buffer (`bofOutputBufSize = 64 * 1024`) and returned as a string once the BOF exits.
+
+## Argument packing
+
+Arguments are packed by `PackArgs` in `implant/pkg/modules/loader/coff_args.go`. Each argument string has a single-character type prefix:
+
+| Prefix | Type | Description |
+|---|---|---|
+| `b` | binary | Hex-encoded bytes |
+| `i` | int32 | Decimal integer (4 bytes, little-endian) |
+| `s` | short | Decimal integer (2 bytes, little-endian) |
+| `z` | string | Null-terminated ANSI string with 4-byte length prefix |
+| `Z` | wide string | Null-terminated UTF-16LE string with 4-byte length prefix |
+
+The packed buffer has a 4-byte little-endian total length prepended, matching the format expected by `BeaconDataParse`.
+
+```go
+func PackArgs(data []string) ([]byte, error) {
+    // ...
+    result := make([]byte, 4)
+    binary.LittleEndian.PutUint32(result, uint32(len(buff)))
+    result = append(result, buff...)
+    return result, nil
+}
+```

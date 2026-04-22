@@ -1,0 +1,99 @@
+---
+title: "Using the carved web panel"
+description: "carved's web panel provides implant management, task execution, BOF browsing, credential viewing, and screenshot review through a browser-based interface."
+---
+
+The carved server hosts a single-page web application on the API port (default 9000) that provides a full graphical interface for managing implants, issuing commands, reviewing results, and browsing credentials — alongside the CLI interface.
+
+## Accessing the panel
+
+Navigate to the server's API port in any browser. If TLS certificates (`server.crt` / `server.key`) are present in the server working directory, the listener upgrades to HTTPS automatically.
+
+```
+http://YOUR_IP:9000
+https://YOUR_IP:9000  # if TLS enabled
+```
+
+<Note>
+Credentials are randomly generated on each server start using `crypto/rand` and printed to the console. There is no static or configurable password — check console output every time you restart.
+</Note>
+
+Authentication uses `HttpOnly` session cookies with a **24-hour expiry** (`MaxAge: 86400`). Sessions are stored in-memory, so a server restart invalidates all active sessions.
+
+The server CLI and web panel can be used simultaneously — both operate against the same SQLite database.
+
+## Navigation
+
+The sidebar is divided into two sections:
+
+**Operations**
+- `implants` — list, interact with, and clear implants
+- `listeners` — manage C2 listeners
+- `bofs` — browse and execute beacon object files
+- `shellcode` — upload and execute shellcode with method selection
+
+**Data**
+- `results` — task output, filterable by type
+- `credentials` — harvested credentials from hashdump and Chrome
+- `screenshots` — screenshot viewer
+- `exfil` — list and download exfiltrated files
+
+## Features
+
+<CardGroup cols={2}>
+  <Card title="Implant management">
+    List all registered implants with live/dead status, user, hostname, OS, PID, and last-seen time. Click any row to open the detail panel and issue tasks. Bulk-select alive implants to queue the same command across multiple targets simultaneously.
+  </Card>
+  <Card title="Task execution">
+    The detail panel exposes every supported task type in a dropdown. Results appear in the task history list as they are returned by the next beacon. Output is base64-encoded in API responses and decoded transparently by the UI.
+  </Card>
+  <Card title="BOF browser">
+    The BOFs page lists all `.o` files in the `BOFs/` directory relative to the server working directory. Select a file, choose a target implant, optionally supply typed arguments (`z=str i=int s=short b=hex`), and execute. The BOF data is fetched from `GET /api/bofs/{filename}` and sent as task data.
+  </Card>
+  <Card title="Shellcode execution">
+    Upload a raw binary or paste shellcode in hex/`\x`/`0x`/base64 format. Choose from the available injection methods and a target implant, then execute. All methods run shellcode inside the implant process.
+  </Card>
+  <Card title="Credential viewer">
+    Displays all credentials extracted from hashdump (SAM/LSA) and Chrome (passwords, cookies, cards). Secrets can be copied by clicking the truncated field. Exports the full set as a CSV file.
+  </Card>
+  <Card title="Results filtering">
+    The Results page filters task output by type: `all tasks`, `hashdump`, `chrome`, `shell`, `bof`. Chrome results can be exported as JSON directly from the tab.
+  </Card>
+</CardGroup>
+
+## API endpoints (web panel)
+
+The panel communicates with the following authenticated API routes (all under `/api`, protected by session cookie):
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/implants` | List all implants |
+| `DELETE` | `/api/implants` | Clear all implants |
+| `GET` | `/api/implants/{id}` | Get single implant |
+| `GET` | `/api/implants/{id}/tasks` | Get task history |
+| `POST` | `/api/implants/{id}/tasks` | Queue a new task |
+| `GET` | `/api/listeners` | List listeners |
+| `POST` | `/api/listeners` | Create listener |
+| `POST` | `/api/listeners/{id}/start` | Start listener |
+| `POST` | `/api/listeners/{id}/stop` | Stop listener |
+| `DELETE` | `/api/listeners/{id}` | Delete listener |
+| `GET` | `/api/credentials` | List credentials |
+| `GET` | `/api/screenshots` | List screenshot metadata |
+| `GET` | `/api/screenshots/{id}` | Download screenshot (JPEG) |
+| `GET` | `/api/bofs` | List available BOF files |
+| `GET` | `/api/bofs/{filename}` | Fetch BOF data (base64) |
+| `GET` | `/api/exfil` | List exfiltrated files |
+| `GET` | `/api/exfil/{filename}` | Download exfil zip |
+
+<Note>
+Task output in API responses (`GET /api/implants/{id}/tasks`) is base64-encoded. The web panel decodes this transparently. If you query the API directly, decode the `output` field with standard base64.
+</Note>
+
+## Directory layout
+
+The server expects two directories relative to its working directory at runtime:
+
+| Directory | Contents |
+|-----------|----------|
+| `BOFs/` | `.o` COFF files served to the BOF browser |
+| `payloads/` | `implant.exe`, `gobound.dll`, and any other payloads |

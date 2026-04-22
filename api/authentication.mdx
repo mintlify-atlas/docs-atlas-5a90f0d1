@@ -1,0 +1,99 @@
+---
+title: "API authentication with session cookies"
+description: "Authenticate to the carved API with POST /auth/login using randomly generated credentials printed at server startup. Session cookies expire after 24 hours."
+---
+
+The carved API uses session cookies for authentication. On every server start, a username and password are randomly generated and printed to the console alongside the server's URL. Once you log in, include the `session` cookie in all subsequent requests to protected endpoints. Sessions expire after 24 hours, at which point you must log in again.
+
+## Credentials
+
+Credentials are generated fresh each time the server starts. They are printed to stdout immediately after startup:
+
+```
+    login: <username> / <password>
+```
+
+There is no way to set static credentials via configuration; this is by design.
+
+## POST /auth/login
+
+Authenticate with the server and receive a session cookie.
+
+**Request body**
+
+<ParamField body="username" type="string" required>
+  The randomly generated username printed at server startup.
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  The randomly generated password printed at server startup.
+</ParamField>
+
+**Response**
+
+On success the server sets an `HttpOnly`, `SameSite=Lax` session cookie with a 24-hour lifetime and returns:
+
+```json
+{ "success": true, "data": { "status": "ok" } }
+```
+
+The cookie attributes set by the server:
+
+| Attribute | Value |
+|---|---|
+| Name | `session` |
+| Path | `/` |
+| HttpOnly | `true` |
+| SameSite | `Lax` |
+| MaxAge | `86400` (24 hours) |
+
+**Error responses**
+
+| Status | Condition |
+|---|---|
+| `400 Bad Request` | Request body is not valid JSON |
+| `401 Unauthorized` | Username or password is incorrect |
+
+## POST /auth/logout
+
+End the current session. The server deletes the server-side session record and clears the `session` cookie.
+
+**Response**
+
+```json
+{ "success": true, "data": { "status": "ok" } }
+```
+
+## GET /auth/check
+
+Check whether the session cookie in the request is still valid. Useful for detecting expiry without triggering a 401 on a protected endpoint.
+
+**Response**
+
+```json
+{ "success": true, "data": { "status": "ok" } }
+```
+
+Returns `401 Unauthorized` if the session is missing or expired.
+
+## curl examples
+
+```bash
+# Login — saves the session cookie to cookies.txt
+curl -c cookies.txt -X POST http://localhost:9000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "user123", "password": "pass456"}'
+
+# Authenticated request — sends the saved cookie
+curl -b cookies.txt http://localhost:9000/api/implants
+
+# Check session validity
+curl -b cookies.txt http://localhost:9000/auth/check
+
+# Logout — clears session on server and in cookies.txt
+curl -b cookies.txt -c cookies.txt -X POST http://localhost:9000/auth/logout
+```
+
+<Warning>
+  Session tokens are generated with `crypto/rand` and stored in memory. Restarting the server invalidates all existing sessions, requiring clients to log in again.
+</Warning>

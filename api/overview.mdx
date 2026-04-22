@@ -1,0 +1,83 @@
+---
+title: "REST API overview"
+description: "carved exposes a REST API on the API port (default 9000). All endpoints except auth require a valid session cookie obtained via POST /auth/login."
+---
+
+The carved server exposes a REST API on the configured API port (default 9000). All management endpoints under `/api/*` are protected by session authentication and will return `401 Unauthorized` if a valid session cookie is not present. The API is also used internally by the web panel. Both HTTP and HTTPS are supported; if `server.crt` and `server.key` are present in the working directory at startup, the server switches to HTTPS automatically.
+
+## Base URL
+
+```
+http://<server>:9000/api
+```
+
+The port defaults to `9000` and can be changed with the `-port` flag at startup.
+
+## Response envelope
+
+Every response — success or failure — is wrapped in the same JSON envelope.
+
+```go
+type Response struct {
+    Success bool        `json:"success"`
+    Data    interface{} `json:"data,omitempty"`
+    Error   string      `json:"error,omitempty"`
+}
+```
+
+**Success**
+
+```json
+{ "success": true, "data": { ... } }
+```
+
+**Error**
+
+```json
+{ "success": false, "error": "unauthorized" }
+```
+
+## Authentication
+
+All routes under `/api/*` require a valid `session` cookie. Public endpoints that do not require authentication are listed below.
+
+| Endpoint | Auth required |
+|---|---|
+| `POST /auth/login` | No |
+| `POST /auth/logout` | No |
+| `GET /auth/check` | No |
+| `GET /health` | No |
+| `GET /payloads/{filename}` | No |
+| All `/api/*` routes | **Yes** |
+
+<Note>
+  Session cookies expire after 24 hours (`MaxAge: 86400`). After expiry, re-authenticate with `POST /auth/login`.
+</Note>
+
+## Full endpoint reference
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/auth/login` | Authenticate and obtain a session cookie |
+| `POST` | `/auth/logout` | End the current session |
+| `GET` | `/auth/check` | Check whether the current session is valid |
+| `GET` | `/api/implants` | List all implants |
+| `DELETE` | `/api/implants` | Clear all implants and tasks from the database |
+| `GET` | `/api/implants/{id}` | Get a single implant by ID |
+| `GET` | `/api/implants/{id}/tasks` | List all tasks for an implant |
+| `POST` | `/api/implants/{id}/tasks` | Create a task for an implant |
+| `PATCH` | `/api/tasks/{id}/args` | Update the arguments of a pending task |
+| `GET` | `/api/listeners` | List all listeners |
+| `POST` | `/api/listeners` | Create a new listener |
+| `DELETE` | `/api/listeners/{id}` | Delete a listener |
+| `POST` | `/api/listeners/{id}/start` | Start a listener |
+| `POST` | `/api/listeners/{id}/stop` | Stop a listener |
+| `GET` | `/api/credentials` | List all extracted credentials |
+| `GET` | `/api/screenshots` | List screenshot metadata |
+| `GET` | `/api/screenshots/{id}` | Get a screenshot image (JPEG binary) |
+| `GET` | `/api/bofs` | List BOF files available on the server |
+| `GET` | `/api/bofs/{filename}` | Get a BOF file's base64-encoded binary data |
+| `GET` | `/api/exfil` | List exfiltrated files |
+| `GET` | `/api/exfil/{filename}` | Download an exfiltrated file |
+| `GET` | `/payloads/{filename}` | Serve a payload file (no auth required) |
+| `GET` | `/health` | Health check — returns `{"status":"ok"}` |

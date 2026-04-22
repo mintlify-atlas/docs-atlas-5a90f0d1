@@ -1,0 +1,160 @@
+---
+title: "Listeners API: create and manage C2 listeners"
+description: "REST API for carved C2 listeners: create, start, stop, and delete HTTP listeners. A default listener auto-starts on the configured port when the server boots."
+---
+
+Listeners are the C2 endpoints that receive beacon traffic from implants. Each listener binds to a host and port, accepts beacon HTTP requests, and queues task results. The listeners API lets you create new listeners, start and stop them individually, and delete them. A default listener named `default` is created and started automatically at server startup on the port specified by the `-listener` flag (default `8443`).
+
+## GET /api/listeners
+
+Return all listeners. The `active` field reflects whether the listener is currently running in memory, not just whether it exists in the database.
+
+**Response**
+
+An array of listener objects.
+
+<ResponseField name="id" type="string">
+  UUID of the listener.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Human-readable name for the listener.
+</ResponseField>
+
+<ResponseField name="type" type="string">
+  Protocol type: `http` or `https`.
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  Bind address (e.g. `0.0.0.0`).
+</ResponseField>
+
+<ResponseField name="port" type="integer">
+  Port the listener binds to.
+</ResponseField>
+
+<ResponseField name="active" type="boolean">
+  `true` if the listener is currently running and accepting connections.
+</ResponseField>
+
+<ResponseField name="created" type="string">
+  RFC 3339 timestamp when the listener was created.
+</ResponseField>
+
+```bash
+curl -b cookies.txt http://localhost:9000/api/listeners
+```
+
+## POST /api/listeners
+
+Create a new listener and persist it to the database. Creating a listener does not start it; call `POST /api/listeners/{id}/start` separately.
+
+**Request body**
+
+<ParamField body="name" type="string" required>
+  Human-readable label for this listener (e.g. `http-8080`).
+</ParamField>
+
+<ParamField body="type" type="string" required>
+  Listener protocol. Must be `http` or `https`.
+</ParamField>
+
+<ParamField body="host" type="string" required>
+  Bind address. Use `0.0.0.0` to listen on all interfaces.
+</ParamField>
+
+<ParamField body="port" type="integer" required>
+  Port number to bind (1–65535).
+</ParamField>
+
+**Response**
+
+The created listener object.
+
+**Error responses**
+
+| Status | Condition |
+|---|---|
+| `400 Bad Request` | Request body is not valid JSON |
+| `500 Internal Server Error` | Database error saving the listener |
+
+```bash
+curl -b cookies.txt -X POST http://localhost:9000/api/listeners \
+  -H "Content-Type: application/json" \
+  -d '{"name": "http-8443", "type": "http", "host": "0.0.0.0", "port": 8443}'
+```
+
+## POST /api/listeners/{id}/start
+
+Start a listener that exists in the database. If the listener is already running, this returns an error.
+
+<ParamField path="id" type="string" required>
+  UUID of the listener to start.
+</ParamField>
+
+**Response**
+
+The listener object.
+
+**Error responses**
+
+| Status | Condition |
+|---|---|
+| `404 Not Found` | No listener with the given ID exists |
+| `500 Internal Server Error` | Failed to bind to the specified host/port |
+
+```bash
+curl -b cookies.txt -X POST http://localhost:9000/api/listeners/<id>/start
+```
+
+## POST /api/listeners/{id}/stop
+
+Stop a running listener. The listener record remains in the database and can be restarted later.
+
+<ParamField path="id" type="string" required>
+  UUID of the listener to stop.
+</ParamField>
+
+**Response**
+
+```json
+{ "success": true, "data": { "status": "stopped" } }
+```
+
+**Error responses**
+
+| Status | Condition |
+|---|---|
+| `500 Internal Server Error` | Listener is not currently running or could not be stopped |
+
+```bash
+curl -b cookies.txt -X POST http://localhost:9000/api/listeners/<id>/stop
+```
+
+## DELETE /api/listeners/{id}
+
+Stop (if running) and permanently delete a listener from the database.
+
+<ParamField path="id" type="string" required>
+  UUID of the listener to delete.
+</ParamField>
+
+**Response**
+
+```json
+{ "success": true, "data": { "status": "deleted" } }
+```
+
+**Error responses**
+
+| Status | Condition |
+|---|---|
+| `500 Internal Server Error` | Database error deleting the listener |
+
+```bash
+curl -b cookies.txt -X DELETE http://localhost:9000/api/listeners/<id>
+```
+
+<Note>
+  The default listener created at startup (ID `default`) can be stopped and deleted via the API the same as any other listener. Deleting it does not stop the server.
+</Note>

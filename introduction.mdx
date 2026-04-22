@@ -1,0 +1,68 @@
+---
+title: "carved: Full-Featured C2 Framework in Go"
+description: "carved is a Go C2 framework with BOF loader support, PE/DLL/shellcode injection, AES-256-GCM encrypted comms, and multi-language stagers."
+---
+
+carved is a full-featured command and control (C2) framework written in Go, designed for security research and offensive tooling development. It provides a complete post-exploitation platform with encrypted communications, a web panel, CLI interface, and a broad set of built-in capabilities — from in-memory code execution to credential extraction.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Build and run carved in minutes on Linux or Windows
+  </Card>
+  <Card title="Deployment" icon="server" href="/deployment">
+    Deploy to a VPS for remote operations with TLS
+  </Card>
+  <Card title="Command Reference" icon="terminal" href="/commands/filesystem">
+    Every implant command with usage and examples
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/overview">
+    REST API for programmatic implant management
+  </Card>
+</CardGroup>
+
+## What carved does
+
+carved consists of three main components that work together to provide a complete C2 platform:
+
+- **Server** — A Go binary hosting the web panel, REST API, and C2 listener. Runs on Linux or Windows. Communications are AES-256-GCM encrypted.
+- **Implant** — A Windows x64 beacon that checks in with the server, retrieves tasks, executes them, and returns results. All traffic is encrypted end-to-end.
+- **Stagers** — Tiny stage-1 loaders (C, Zig, Nim, Rust) that download and execute the implant in-memory using NT APIs.
+
+## Key capabilities
+
+<CardGroup cols={2}>
+  <Card title="BOF Execution" icon="puzzle-piece" href="/modules/bof">
+    Load and run Cobalt Strike-compatible Beacon Object Files with full dynamic import resolution
+  </Card>
+  <Card title="Shellcode Injection" icon="microchip" href="/modules/shellcode">
+    Five injection methods including enclave, indirect syscalls, and callback abuse
+  </Card>
+  <Card title="PE & DLL Loading" icon="file-code" href="/modules/pe-dll-loader">
+    Reflective in-memory PE and DLL loading with header wiping and exit hook patching
+  </Card>
+  <Card title="Credential Extraction" icon="key" href="/modules/chrome-extraction">
+    SAM/LSA hash dumping via raw NTFS parsing and Chrome credential extraction
+  </Card>
+</CardGroup>
+
+## Architecture overview
+
+```
+┌─────────────────┐         AES-256-GCM         ┌──────────────────┐
+│   Team Server   │◄────────────────────────────►│     Implant      │
+│                 │                               │  (Windows x64)   │
+│  • Web Panel    │                               │                  │
+│  • REST API     │         Stager downloads      │  • Beacons       │
+│  • C2 Listener  │◄── Stager ──────────────────  │  • Executes tasks│
+│  • SQLite DB    │                               │  • Returns output│
+└─────────────────┘                               └──────────────────┘
+```
+
+<CardGroup cols={2}>
+  <Card title="Architecture deep dive" icon="sitemap" href="/architecture/overview">
+    Understand how all components fit together
+  </Card>
+  <Card title="Transport & encryption" icon="lock" href="/architecture/transport">
+    How carved encrypts traffic and bypasses EDR network hooks
+  </Card>
+</CardGroup>

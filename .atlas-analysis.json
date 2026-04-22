@@ -1,0 +1,114 @@
+{
+  "projectType": "framework",
+  "projectName": "carved",
+  "projectDescription": "A full-featured command and control (C2) framework written in Go with BOF loader support, PE/DLL/shellcode injection, credential extraction, and multi-language stagers.",
+  "theme": "aspen",
+  "primaryColor": "#52b9fa",
+  "lightColor": "#14264f",
+  "darkColor": "#e3e7eb",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "deployment"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/implant",
+              "architecture/stagers",
+              "architecture/transport"
+            ]
+          },
+          {
+            "group": "Command Reference",
+            "pages": [
+              "commands/filesystem",
+              "commands/execution",
+              "commands/credentials",
+              "commands/evasion"
+            ]
+          },
+          {
+            "group": "Modules",
+            "pages": [
+              "modules/bof",
+              "modules/shellcode",
+              "modules/pe-dll-loader",
+              "modules/chrome-extraction"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/web-panel",
+              "operations/listeners",
+              "operations/exfiltration",
+              "operations/limitations"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "REST API",
+            "pages": [
+              "api/overview",
+              "api/authentication",
+              "api/implants",
+              "api/tasks",
+              "api/listeners",
+              "api/credentials",
+              "api/bofs"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Full BOF (Beacon Object File) loader compatible with Cobalt Strike BOFs",
+    "PE, DLL, and shellcode in-memory injection with multiple methods",
+    "AES-256-GCM encrypted C2 communications bypassing userspace network monitoring",
+    "Multi-language stagers (C, Zig, Nim, Rust) using NT APIs for evasion",
+    "SAM/LSA credential dumping via raw NTFS disk parsing without touching LSASS",
+    "Chrome credential extraction via reflective DLL injection and IElevator COM",
+    "Web panel and CLI interface for simultaneous multi-operator use",
+    "Indirect syscall execution via ntdll gadgets using go-wincall library"
+  ],
+  "publicApiSurface": [
+    "POST /auth/login",
+    "POST /auth/logout",
+    "GET /auth/check",
+    "GET /api/implants",
+    "DELETE /api/implants",
+    "GET /api/implants/{id}",
+    "GET /api/implants/{id}/tasks",
+    "POST /api/implants/{id}/tasks",
+    "PATCH /api/tasks/{id}/args",
+    "GET /api/listeners",
+    "POST /api/listeners",
+    "DELETE /api/listeners/{id}",
+    "POST /api/listeners/{id}/start",
+    "POST /api/listeners/{id}/stop",
+    "GET /api/credentials",
+    "GET /api/screenshots",
+    "GET /api/screenshots/{id}",
+    "GET /api/bofs",
+    "GET /api/bofs/{filename}",
+    "GET /api/exfil",
+    "GET /api/exfil/{filename}",
+    "GET /payloads/{filename}",
+    "GET /health"
+  ]
+}

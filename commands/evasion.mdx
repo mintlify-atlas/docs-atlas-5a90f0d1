@@ -1,0 +1,77 @@
+---
+title: "Evasion: unhook ntdll and OPSEC notes"
+description: "How carved's unhook command removes EDR hooks from ntdll.dll by remapping a clean copy from disk, and OPSEC considerations for operations."
+---
+
+Carved is designed with evasion as a first-class concern. The implant avoids static imports to suspicious APIs, uses indirect syscalls throughout, and communicates directly with the kernel's networking driver — bypassing userspace EDR visibility entirely. The `unhook` command extends this by removing any hooks that an EDR has placed into `ntdll.dll` at runtime.
+
+---
+
+## unhook
+
+Removes EDR hooks from `ntdll.dll` by remapping a clean copy of the library from disk over the currently loaded, potentially hooked version. This is implemented via `wc.UnhookNtdll()` from the [go-wincall](https://github.com/carved4/go-wincall) library.
+
+```bash
+unhook
+```
+
+On success: `ntdll.dll unhooked`.
+
+<Tip>
+Run `unhook` early in an engagement — ideally as one of the first commands after a session is established — before executing shellcode, injecting DLLs, or performing any other sensitive operations that EDR inline hooks might intercept.
+</Tip>
+
+<Note>
+Because the implant already uses indirect syscalls for all its own NT API calls, `unhook` is primarily beneficial for shellcode or BOFs loaded into the process that do **not** use indirect syscalls themselves.
+</Note>
+
+---
+
+## OPSEC notes
+
+The following describes the evasion properties built into carved by default. These are not configuration options — they are part of the implant's design.
+
+### C2 communications
+
+**Encryption:** All C2 traffic is encrypted with AES-256-GCM authenticated encryption. A 256-bit pre-shared key is configured at build time via `build.sh` and generated with `openssl`. Each message uses a randomly generated 12-byte nonce prepended to the ciphertext. This covers registration beacons, task delivery, and task results.
+
+**Transport:** The implant communicates directly with `afd.sys` (Windows' core networking driver) via `NtDeviceIOControlFile` and IOCTLs — no `winhttp`, `winsock`, or Go networking code is loaded. Network traffic from the implant cannot be inspected by any solution running in userspace.
+
+### API resolution
+
+The implant uses manual API resolution via PEB walking and djb2 hash lookups. There are no static imports to suspicious APIs such as `VirtualAlloc`, `CreateThread`, or `WriteProcessMemory`. All syscall numbers and function addresses are resolved at runtime. Syscalls are invoked indirectly through ntdll gadgets using the go-wincall library.
+
+### Memory operations
+
+All stager memory operations use NT APIs directly:
+
+- `NtAllocateVirtualMemory` for allocation.
+- `NtProtectVirtualMemory` for protection changes.
+- `NtCreateThreadEx` for thread creation.
+
+The implant's shellcode execution methods (`indirect`, `once`, `enumpagefiles`, `linedda`, `vulkan`, `enclave`) follow the same pattern — no direct calls to the Win32 `VirtualAlloc` / `CreateThread` family.
+
+### PE and DLL loading
+
+The `load_pe` command wipes PE headers from memory immediately after mapping and clears the command line from the PEB, reducing the in-memory forensic footprint of any loaded executable. Exit functions (`ExitProcess`, `exit`, `_exit`, etc.) are hooked to `ExitThread` to prevent a loaded PE from terminating the implant process.
+
+### Implant identity
+
+The implant generates a new UUID on each execution. There is no persistence mechanism built in — once the process exits, no artefact remains on the system.
+
+### Stager selection
+
+Four stagers are available (C, Zig, Nim, Rust). All are functionally identical. Choose based on your operational requirements:
+
+| Stager | Size | Notes |
+|---|---|---|
+| `stager_c.exe` | ~10 KB | Smallest footprint, compiled with mingw-w64 |
+| `stager_zig.exe` | ~10 KB | Comparable to C, no Zig runtime dependency |
+| `stager_nim.exe` | ~137 KB | Larger due to Nim runtime |
+| `stager_rust.exe` | ~247 KB | Includes Rust standard library |
+
+All stagers map the implant PE manually (parse headers, copy sections, process relocations, resolve imports) and execute the entry point via `NtCreateThreadEx`. No console window is created and imports are kept minimal.
+
+### No persistence
+
+Carved has no built-in persistence mechanisms. The implant lives only as long as its process does. If persistence is required, it must be implemented separately through other means (scheduled tasks, registry keys, etc.) outside of the framework.
